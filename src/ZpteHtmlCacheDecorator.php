@@ -127,9 +127,11 @@ class ZpteHtmlCacheDecorator
         }
         // 引擎路径边界三键（每次渲染前确保——幂等；与 Laravel/Symfony 桥同语义：
         // tplBaseDir = 模板根的父目录，tplDir 必须位于边界内）
-        $GLOBALS['siteConf']['tplDir'] = $this->tplDir . '/';
-        $GLOBALS['siteConf']['tplBaseDir'] = dirname($this->tplDir) . '/';
-        $GLOBALS['siteConf']['tplCacheBaseDir'] = $this->cacheDir;
+        \Zandy_Template::setSiteConf(array(
+            'tplDir' => $this->tplDir . '/',
+            'tplBaseDir' => dirname($this->tplDir) . '/',
+            'tplCacheBaseDir' => $this->cacheDir,
+        ));
         return \Zandy_Template::outString($template, $this->tplDir . '/', $this->cacheDir, false, $data);
     }
 
