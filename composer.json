@@ -2,21 +2,42 @@
     "name": "zandy/zpte-cache-psr16",
     "description": "PSR-16 render-cache decorator for Zandy PHP Template Engine — pool hit bypasses engine, miss fills pool",
     "type": "library",
-    "keywords": ["zpte", "psr-16", "cache", "renderer", "decorator"],
+    "keywords": [
+        "zpte",
+        "psr-16",
+        "cache",
+        "renderer",
+        "decorator"
+    ],
     "license": "MIT",
-    "authors": [{ "name": "Zandy", "homepage": "https://zpte.dev" }],
+    "authors": [
+        {
+            "name": "Zandy",
+            "homepage": "https://zpte.dev"
+        }
+    ],
     "homepage": "https://zpte.dev",
-    "support": { "source": "https://github.com/Zandy/zpte-cache-psr16" },
+    "support": {
+        "source": "https://github.com/Zandy/zpte-cache-psr16"
+    },
     "require": {
         "php": ">=7.0",
         "psr/simple-cache": "^1.0|^2.0|^3.0",
-        "zandy/php-template-engine": "^1.16 || dev-main"
+        "zandy/php-template-engine": "^1.17 || dev-main"
     },
     "autoload": {
-        "psr-4": { "Zpte\\Psr16\\": "src/" }
+        "psr-4": {
+            "Zpte\\Psr16\\": "src/"
+        }
     },
     "repositories": [
-        { "type": "path", "url": "../php-template-engine", "options": { "symlink": true } }
+        {
+            "type": "path",
+            "url": "../php-template-engine",
+            "options": {
+                "symlink": true
+            }
+        }
     ],
     "minimum-stability": "stable",
     "prefer-stable": true

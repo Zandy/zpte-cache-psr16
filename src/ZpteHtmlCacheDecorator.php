@@ -13,7 +13,7 @@ use Psr\SimpleCache\CacheInterface;
  * 边界声明（架构事实，勿误用）：
  *   - 编译产物缓存（outCache）不可外置：产物是 PHP 文件，include() 与
  *     opcache 都要求真实文件路径——PSR-16 只适用于**渲染结果缓存**
- *   - 片段缓存（fragment）PSR-16 化为 v1.19 候选（产物级文件调用，
+ *   - 片段缓存（fragment）PSR-16 化待立项（产物级文件调用，
  *     需引擎侧存储抽象，勿在本装饰器层面伪造）
  *
  * 用法：
