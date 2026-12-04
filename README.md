@@ -32,7 +32,20 @@ $cached->invalidate('user.htm');                                        // 显�
 |---|---|---|
 | **渲染结果缓存**（本包） | ✅ | 纯 HTML 字符串，任意后端 |
 | 编译产物缓存（outCache） | ❌ 永不 | 产物是 PHP 文件，`include()` 与 opcache 要求真实文件路径 |
-| 片段缓存（fragment） | 待立项（需引擎侧存储抽象） | 存储调用编译期烙进产物，需引擎侧存储抽象（独立设计） |
+| **片段缓存（fragment）** | ✅ 通过 `FragmentStorePsr16` | v1.17.0 引擎提供 `setFragmentCacheStore` 三钩子；本包适配器直接接入 |
+
+
+## 片段缓存（fragment）接入
+
+```php
+use Zpte\Psr16\FragmentStorePsr16;
+
+$frag = new FragmentStorePsr16($redisPool);   // 任意 PSR-16 池
+Zandy_Template::setFragmentCacheStore($frag->hooks());
+```
+
+引擎 v1.17.0 的片段缓存存储委托——命中/写入全部走 PSR-16；
+进程内 memo 在外部存储模式下自动旁路（文件 mtime 缺失）。
 
 ## 测试
 
