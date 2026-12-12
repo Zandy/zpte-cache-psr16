@@ -44,7 +44,7 @@ mkdir($cacheDir, 0777, true);
 /* 适配器钩子注册进引擎 */
 $pool = new ArrayCache();
 $adapter = new Zpte\Psr16\FragmentStorePsr16($pool);
-Zandy_Template::setFragmentCacheStore($adapter->hooks());
+Zpte::setFragmentCacheStore($adapter->hooks());
 
 $template = '<!--{cache key="psr16" time="60"}-->P1<!--{/cache}-->';
 file_put_contents($viewDir . '/f.htm', $template);
@@ -54,7 +54,7 @@ $GLOBALS['siteConf'] = array(
     'tplCacheBaseDir' => $cacheDir,
 );
 
-$code = Zandy_Template::parse($template, $viewDir . '/', $cacheDir);
+$code = Zpte::parse($template, $viewDir . '/', $cacheDir);
 
 /* 1. 首渲染：miss → 渲染 → 池回填 */
 ob_start();
@@ -83,7 +83,7 @@ eval($code);
 $out3 = ob_get_clean();
 t(strpos($out3, 'P1') !== false, '池条目过期失效重渲染正确');
 
-Zandy_Template::setFragmentCacheStore(null);
+Zpte::setFragmentCacheStore(null);
 
 echo "\n通过: $pass / 失败: $fail\n";
 exit($fail === 0 ? 0 : 1);

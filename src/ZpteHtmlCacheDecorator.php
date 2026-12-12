@@ -120,19 +120,19 @@ class ZpteHtmlCacheDecorator
     {
         // 引擎配置（default_escape/validation）在渲染前应用——幂等
         if (isset($this->engineConfig['default_escape'])) {
-            \Zandy_Template::setDefaultEscape($this->engineConfig['default_escape']);
+            \Zpte::setDefaultEscape($this->engineConfig['default_escape']);
         }
         if (array_key_exists('validation', $this->engineConfig)) {
-            \Zandy_Template::setValidationEnabled((bool)$this->engineConfig['validation']);
+            \Zpte::setValidationEnabled((bool)$this->engineConfig['validation']);
         }
         // 引擎路径边界三键（每次渲染前确保——幂等；与框架桥同语义：
         // tplBaseDir = 模板根的父目录，tplDir 必须位于边界内）
-        \Zandy_Template::setSiteConf(array(
+        \Zpte::setSiteConf(array(
             'tplDir' => $this->tplDir . '/',
             'tplBaseDir' => dirname($this->tplDir) . '/',
             'tplCacheBaseDir' => $this->cacheDir,
         ));
-        return \Zandy_Template::outString($template, $this->tplDir . '/', $this->cacheDir, false, $data);
+        return \Zpte::outString($template, $this->tplDir . '/', $this->cacheDir, false, $data);
     }
 
     private function poolKey($name)

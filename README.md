@@ -44,7 +44,7 @@ page-key variants relies on the mtime fallback.
 use Zpte\Psr16\FragmentStorePsr16;
 
 $frag = new FragmentStorePsr16($redisPool);   // any PSR-16 pool
-Zandy_Template::setFragmentCacheStore($frag->hooks());
+Zpte::setFragmentCacheStore($frag->hooks());
 ```
 
 Delegation store for the engine's v1.17.0 fragment cache — hits/writes all go through
@@ -104,7 +104,7 @@ $cached->invalidate('user.htm');                                        // 显�
 use Zpte\Psr16\FragmentStorePsr16;
 
 $frag = new FragmentStorePsr16($redisPool);   // 任意 PSR-16 池
-Zandy_Template::setFragmentCacheStore($frag->hooks());
+Zpte::setFragmentCacheStore($frag->hooks());
 ```
 
 引擎 v1.17.0 的片段缓存存储委托——命中/写入全部走 PSR-16；

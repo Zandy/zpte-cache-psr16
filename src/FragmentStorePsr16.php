@@ -7,11 +7,11 @@ use Psr\SimpleCache\CacheInterface;
 /**
  * 片段缓存存储适配器：把引擎的三钩子存储契约桥接到任意 PSR-16 实现
  *
- * 引擎侧（v1.17.0 存储委托）：Zandy_Template::setFragmentCacheStore
+ * 引擎侧（v1.17.0 存储委托）：Zpte::setFragmentCacheStore
  * 接受 array{exists,read,write} 三个可调用；本适配器产出该形态——
  *
  *   $adapter = new FragmentStorePsr16($redisPool);
- *   Zandy_Template::setFragmentCacheStore($adapter->hooks());
+ *   Zpte::setFragmentCacheStore($adapter->hooks());
  *
  * 键映射：md5(片段缓存文件路径)。池条目值 = serialize 形态原文
  * （引擎产物内含 expire/compiler_version 校验，池不做二次过期——
