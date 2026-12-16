@@ -95,7 +95,7 @@ PSR-16; the in-process memo is bypassed automatically in external-store mode (no
 
 ```bash
 composer install   # path repo points to the local engine repo
-php tests/DecoratorTest.php           # 49 cases (backfill / hit / mtime / same-mtime content hash / data & host isolation / non-cacheable data / deps / config / defer-ESI / invalidate / page keys / TTL)
+php tests/DecoratorTest.php           # 50 cases (backfill / hit / mtime / same-mtime content hash / data & host isolation / non-cacheable data / deps / config / defer-ESI / invalidate / page keys / TTL)
 php tests/FragmentStoreAdapterTest.php  # 14 cases (fragment + component cache read/write/expiry)
 ```
 
@@ -192,6 +192,6 @@ Zpte::setFragmentCacheStore($frag->hooks());
 
 ```bash
 composer install   # path repo 指向本地引擎仓
-php tests/DecoratorTest.php           # 49 例（回填/命中/mtime/同 mtime 内容哈希/数据与 Host 隔离/不可缓存数据/依赖/配置/defer-ESI/invalidate/页键/TTL）
+php tests/DecoratorTest.php           # 50 例（回填/命中/mtime/同 mtime 内容哈希/数据与 Host 隔离/不可缓存数据/依赖/配置/defer-ESI/invalidate/页键/TTL）
 php tests/FragmentStoreAdapterTest.php  # 14 例（片段 + 组件缓存读写/过期）
 ```
