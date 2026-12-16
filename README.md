@@ -16,18 +16,52 @@ $cached = new ZpteHtmlCacheDecorator(
     array('default_escape' => 'html')   // engine config (applied on miss-render)
 );
 
-$html = $cached->render('user.htm', array('name' => 'Tom'));            // template-level cache
-$html = $cached->renderWithKey('user.htm', $data, 'user:42');           // page-key variant (data joins the key)
-$cached->invalidate('user.htm');                                        // explicit invalidation
+$html = $cached->render('user.htm', array('name' => 'Tom'));            // data joins the key (cross-user isolation)
+$html = $cached->renderWithKey('user.htm', $data, 'user:42');           // explicit page-key variant (extra grouping)
+$cached->invalidate('user.htm');                                        // best-effort invalidation (see limitations)
 ```
 
-## Invalidation semantics
+## Caching key & invalidation
 
-Pool entries embed the template `filemtime` — rewriting a template invalidates it and
-triggers a re-render (the decorator issues targeted `clearstatcache` internally, safe for
-long-running workers). Data changes go through the `renderWithKey` page-key form (the
-data hash participates in the key). PSR-16 has no key-scan API: explicit invalidation of
-page-key variants relies on the mtime fallback.
+The cache key is a safe digest of:
+
+| Dimension | Source | Effect |
+|---|---|---|
+| Template | `tplDir` + template name | base identity |
+| Page key | `renderWithKey` argument (optional) | explicit grouping |
+| View data | digest of `$data` | cross-user isolation — different data never shares an entry |
+| Dependency chain | `Zpte::getTemplateDepsSignature()` (v1.22.0) | rewriting an `extends`/`embed`/`component` target invalidates |
+| Engine config | `Zpte::getCompileConfigSignature()` + decorator `engineConfig` | config changes (escape/sandbox/…) invalidate |
+
+Pool entries also embed the template `filemtime` — rewriting the main template
+invalidates it (the decorator issues targeted `clearstatcache` internally, safe
+for long-running workers). Any of the above changing orphans the old entry, so
+explicit invalidation is normally unnecessary.
+
+### Non-cacheable data & HTML
+
+`render()` **disables caching** (renders through the engine and writes nothing) when:
+
+- `$data` contains an object, `Closure`, or resource (cannot be hashed safely), or
+- the rendered HTML contains an unclosed defer placeholder or an ESI signature
+  include (a request-scoped signature would expire — same contract as the
+  engine's component-cache guard).
+
+### PSR-16 limitations
+
+PSR-16 has no key-scan or tag API. `invalidate($template)` can only delete the
+empty-data form of a template's key — it cannot enumerate data variants. Prefer
+key-driven invalidation (rewrite the template/dependency/config) or a full pool
+`clear()` (which also drops unrelated entries).
+
+### Full-page vs component TTL boundary
+
+This decorator caches the **full-page** render result. Inner **component** caches
+(`<!--{component cache="60"}-->`) and fragment caches (`<!--{cache time="60"}-->`)
+run inside the engine and are bridged separately by `FragmentStorePsr16` (below).
+Their TTLs are independent of this decorator's TTL: a page-level hit returns the
+previously rendered HTML without re-executing inner components, so an inner TTL
+expiring does **not** re-render until the page-level entry is also invalidated.
 
 ## Boundary statement (architectural facts)
 
@@ -35,8 +69,7 @@ page-key variants relies on the mtime fallback.
 |---|---|---|
 | **Render-result cache** (this package) | ✅ | Pure HTML strings, any backend |
 | Compiled-output cache (outCache) | ❌ never | Artifacts are PHP files; `include()` and opcache require real file paths |
-| **Fragment cache (fragment)** | ✅ via `FragmentStorePsr16` | Engine v1.17.0 provides the `setFragmentCacheStore` three hooks; this package's adapter plugs in directly
-
+| **Fragment cache (fragment)** | ✅ via `FragmentStorePsr16` | Engine v1.17.0 provides the `setFragmentCacheStore` three hooks; this package's adapter plugs in directly |
 
 ## Fragment cache integration
 
@@ -54,7 +87,8 @@ PSR-16; the in-process memo is bypassed automatically in external-store mode (no
 
 ```bash
 composer install   # path repo points to the local engine repo
-php tests/DecoratorTest.php   # 10 cases (backfill / hit / mtime invalidation / escape passthrough / page keys / TTL)
+php tests/DecoratorTest.php           # 26 cases (backfill / hit / mtime / data isolation / non-cacheable data / deps / config / defer-ESI / invalidate / page keys / TTL)
+php tests/FragmentStoreAdapterTest.php  # 11 cases (fragment + component cache read/write/expiry)
 ```
 
 ---
@@ -77,17 +111,48 @@ $cached = new ZpteHtmlCacheDecorator(
     array('default_escape' => 'html')   // 引擎配置（未命中渲染时应用）
 );
 
-$html = $cached->render('user.htm', array('name' => 'Tom'));            // 模板级缓存
-$html = $cached->renderWithKey('user.htm', $data, 'user:42');           // 页键变体（数据参与键）
-$cached->invalidate('user.htm');                                        // 显式失效
+$html = $cached->render('user.htm', array('name' => 'Tom'));            // 数据参与键（跨用户隔离）
+$html = $cached->renderWithKey('user.htm', $data, 'user:42');           // 显式页键变体（额外分组）
+$cached->invalidate('user.htm');                                        // 尽力失效（见限制）
 ```
 
-## 失效语义
+## 缓存键与失效
 
-池条目内嵌模板 `filemtime`——模板改写即失效重渲染（装饰器内定向
-`clearstatcache`，长驻 worker 安全）。数据变化走 `renderWithKey` 页键
-形态（数据 hash 参与键）。PSR-16 无键扫描接口：页键变体的显式失效
-依赖 mtime 兜底。
+缓存键是以下维度的安全摘要：
+
+| 维度 | 来源 | 作用 |
+|---|---|---|
+| 模板 | `tplDir` + 模板名 | 基础身份 |
+| 页键 | `renderWithKey` 参数（可选） | 显式分组 |
+| 视图数据 | `$data` 摘要 | 跨用户隔离——不同数据永不共享条目 |
+| 依赖链 | `Zpte::getTemplateDepsSignature()`（v1.22.0） | 改写 extends/embed/component 目标即失效 |
+| 引擎配置 | `Zpte::getCompileConfigSignature()` + 装饰器 `engineConfig` | 配置变化（转义/沙箱等）即失效 |
+
+池条目还内嵌模板 `filemtime`——改写主模板即失效（装饰器内定向
+`clearstatcache`，长驻 worker 安全）。以上任一维度变化都会使旧条目孤儿化，
+正常失效无需显式调用。
+
+### 不可缓存的数据与 HTML
+
+`render()` 在以下情况**禁用缓存**（走引擎渲染、不写池）：
+
+- `$data` 含对象、`Closure` 或资源（无法安全哈希）；
+- 渲染结果含未闭合 defer 占位或 ESI 签名 include（请求级签名会过期——
+  与引擎组件缓存守卫同契约）。
+
+### PSR-16 限制
+
+PSR-16 无键扫描/标签 API。`invalidate($template)` 只能删除「空数据」形态的
+单键，无法穷举数据变体键。优先用键驱动失效（改写模板/依赖/配置），或全量
+`clear()`（会连带清掉无关条目）。
+
+### 外层整页缓存与内层组件 TTL 边界
+
+本装饰器缓存的是**整页**渲染结果。内层**组件**缓存
+（`<!--{component cache="60"}-->`）与片段缓存（`<!--{cache time="60"}-->`）
+在引擎内部运行，由 `FragmentStorePsr16`（见下）单独桥接。二者 TTL 与本装饰器
+TTL 相互独立：整页命中直接返回先前渲染的 HTML，不再执行内层组件，故内层 TTL
+到期也不会重渲染，直到整页条目同样失效（或清池）。
 
 ## 边界声明（架构事实）
 
@@ -96,7 +161,6 @@ $cached->invalidate('user.htm');                                        // 显�
 | **渲染结果缓存**（本包） | ✅ | 纯 HTML 字符串，任意后端 |
 | 编译产物缓存（outCache） | ❌ 永不 | 产物是 PHP 文件，`include()` 与 opcache 要求真实文件路径 |
 | **片段缓存（fragment）** | ✅ 通过 `FragmentStorePsr16` | v1.17.0 引擎提供 `setFragmentCacheStore` 三钩子；本包适配器直接接入 |
-
 
 ## 片段缓存（fragment）接入
 
@@ -114,5 +178,6 @@ Zpte::setFragmentCacheStore($frag->hooks());
 
 ```bash
 composer install   # path repo 指向本地引擎仓
-php tests/DecoratorTest.php   # 10 例（回填/命中/mtime 失效/转义透传/页键/TTL）
+php tests/DecoratorTest.php           # 26 例（回填/命中/mtime/数据隔离/不可缓存数据/依赖/配置/defer-ESI/invalidate/页键/TTL）
+php tests/FragmentStoreAdapterTest.php  # 11 例（片段 + 组件缓存读写/过期）
 ```
