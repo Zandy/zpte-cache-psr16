@@ -125,12 +125,30 @@ Zpte::setSiteConfValue('tpl_default_escape', 'html');
 $hTde1 = $decNoEsc->render('esc.htm', array('name' => '<b>X</b>'));
 t(strpos($hTde1, '&lt;b&gt;') !== false, '宿主 tpl_default_escape=html 下无配置装饰器转义输出');
 
+$writesBeforeTde = $poolCfg->writes;
 Zpte::setSiteConfValue('tpl_default_escape', '');
 $hTde2 = $decNoEsc->render('esc.htm', array('name' => '<b>X</b>'));
 t(strpos($hTde2, '<b>X</b>') !== false, '宿主改回空后失效重渲染（未转义）');
+t($poolCfg->writes === $writesBeforeTde + 1, 'tpl_default_escape 改空触发新键写入（+1，未误命中旧条目）');
 t(Zpte::siteConfValue('tpl_default_escape', null) === '', 'siteConf 未被装饰器恢复为 html（仍为空）');
 
 Zpte::clearSiteConfValue('tpl_default_escape');
+
+// ③ 无配置装饰器继承宿主静态转义：空转义预热 → setDefaultEscape('html') → 失效且转义，状态恢复
+Zpte::setDefaultEscape('');
+$poolCfg3 = new ArrayCache();
+$decNoEsc3 = new Zpte\Psr16\ZpteHtmlCacheDecorator($poolCfg3, $viewDir, $cacheDir, array());
+$hPre = $decNoEsc3->render('esc.htm', array('name' => '<b>X</b>'));
+t(strpos($hPre, '<b>X</b>') !== false, '空转义预热渲染未转义');
+
+Zpte::setDefaultEscape('html');
+$writes3 = $poolCfg3->writes;
+$hPost = $decNoEsc3->render('esc.htm', array('name' => '<b>X</b>'));
+t(strpos($hPost, '&lt;b&gt;') !== false, 'setDefaultEscape(html) 后失效重渲染转义');
+t($poolCfg3->writes === $writes3 + 1, 'setDefaultEscape 切换触发新键写入（+1）');
+t(Zpte::getDefaultEscape() === 'html' && Zpte::siteConfValue('tpl_default_escape', null) === null,
+   '渲染结束后静态值保留 html、siteConf 恢复未设（不污染）');
+Zpte::setDefaultEscape('');
 
 /* 8. 默认转义透传（renderWithKey） */
 $html4 = $decorator->renderWithKey('user.htm', array('name' => '<b>X</b>'), 'escape-check');
