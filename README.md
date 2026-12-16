@@ -28,11 +28,16 @@ The cache key is a safe digest of:
 | Dimension | Source | Effect |
 |---|---|---|
 | Template | `tplDir` + template name | base identity |
+| Host | `$_SERVER['HTTP_HOST']` as a string, or `cli` when unset | shared-pool site/tenant isolation — different hosts never share an entry |
 | Page key | `renderWithKey` argument (optional) | explicit grouping |
 | View data | digest of `$data` | cross-user isolation — different data never shares an entry |
 | Main template | `md5_file` content hash | any rewrite (incl. same-second / preserved `mtime`) invalidates |
 | Dependency chain | `Zpte::getTemplateDepsSignature()` (v1.22.0) | rewriting an `extends`/`embed`/`component` target invalidates |
 | Engine config | `Zpte::getCompileConfigSignature()` + decorator `engineConfig` + effective default escape & validation | config changes (auto_escape / sandbox / escape / validation) invalidate |
+
+`render()`, `renderWithKey()`, and `invalidate()` all use this same centralized
+key. Sites remain isolated by host even when they share a PSR-16 pool, template
+paths, and identical view data; requests without `HTTP_HOST` use the `cli` host.
 
 The effective default escape is the decorator's explicit `default_escape` config if
 present, otherwise the currently-active global value (`setDefaultEscape()` /
@@ -90,7 +95,7 @@ PSR-16; the in-process memo is bypassed automatically in external-store mode (no
 
 ```bash
 composer install   # path repo points to the local engine repo
-php tests/DecoratorTest.php           # 39 cases (backfill / hit / mtime / same-mtime content hash / data isolation / non-cacheable data / deps / config / defer-ESI / invalidate / page keys / TTL)
+php tests/DecoratorTest.php           # 49 cases (backfill / hit / mtime / same-mtime content hash / data & host isolation / non-cacheable data / deps / config / defer-ESI / invalidate / page keys / TTL)
 php tests/FragmentStoreAdapterTest.php  # 14 cases (fragment + component cache read/write/expiry)
 ```
 
@@ -126,11 +131,16 @@ $cached->invalidate('user.htm');                                        // 尽�
 | 维度 | 来源 | 作用 |
 |---|---|---|
 | 模板 | `tplDir` + 模板名 | 基础身份 |
+| Host | `$_SERVER['HTTP_HOST']` 字符串，未设置时为 `cli` | 共享池站点/租户隔离——不同 Host 永不共享条目 |
 | 页键 | `renderWithKey` 参数（可选） | 显式分组 |
 | 视图数据 | `$data` 摘要 | 跨用户隔离——不同数据永不共享条目 |
 | 主模板 | `md5_file` 内容哈希 | 任意改写（含同秒/保留 mtime）即失效 |
 | 依赖链 | `Zpte::getTemplateDepsSignature()`（v1.22.0） | 改写 extends/embed/component 目标即失效 |
 | 引擎配置 | `Zpte::getCompileConfigSignature()` + 装饰器 `engineConfig` + 有效默认转义与验证 | 配置变化（auto_escape/沙箱/转义/验证）即失效 |
+
+`render()`、`renderWithKey()`、`invalidate()` 统一经过这一集中式缓存键。
+即使多个站点共用 PSR-16 池、模板路径及完全相同的视图数据，也会按 Host
+隔离；未设置 `HTTP_HOST` 的请求使用 `cli` 主机标识。
 
 有效默认转义 = 装饰器显式 `default_escape` 配置优先，否则当前生效全局值
 （`setDefaultEscape()` / `tpl_default_escape`）。以上任一维度变化都会使旧条目
@@ -182,6 +192,6 @@ Zpte::setFragmentCacheStore($frag->hooks());
 
 ```bash
 composer install   # path repo 指向本地引擎仓
-php tests/DecoratorTest.php           # 39 例（回填/命中/mtime/同 mtime 内容哈希/数据隔离/不可缓存数据/依赖/配置/defer-ESI/invalidate/页键/TTL）
+php tests/DecoratorTest.php           # 49 例（回填/命中/mtime/同 mtime 内容哈希/数据与 Host 隔离/不可缓存数据/依赖/配置/defer-ESI/invalidate/页键/TTL）
 php tests/FragmentStoreAdapterTest.php  # 14 例（片段 + 组件缓存读写/过期）
 ```

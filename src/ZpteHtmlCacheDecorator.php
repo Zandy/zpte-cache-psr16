@@ -11,8 +11,9 @@ use Psr\SimpleCache\CacheInterface;
  * → 回填池。
  *
  * 缓存键（安全摘要）：
- *   tplDir | 模板名 | 页键 | 视图数据摘要 | 主模板内容哈希 | 依赖链签名 | 配置签名
- *   —— 数据摘要保证跨用户隔离（不同数据分键，互不串扰）；主模板内容哈希
+ *   tplDir | Host | 模板名 | 页键 | 视图数据摘要 | 主模板内容哈希 | 依赖链签名 | 配置签名
+ *   —— Host 与引擎组件缓存同口径（HTTP_HOST，未设置时 cli），保证共享池
+ *   跨站点隔离；数据摘要保证跨用户隔离（不同数据分键，互不串扰）；主模板内容哈希
  *   保证主文件任意改写（含同秒/保留 mtime）即失效；依赖链签名保证改写静态
  *   依赖（extends/embed/component）即失效；配置签名含「装饰器显式配置优先、
  *   否则当前生效全局值」的有效默认转义与验证开关，保证配置切换即失效。
@@ -206,7 +207,8 @@ class ZpteHtmlCacheDecorator
     }
 
     /**
-     * 缓存键：tplDir | 模板 | 页键 | 数据摘要 | 主模板内容哈希 | 依赖链签名 | 配置签名
+     * 缓存键：tplDir | Host | 模板 | 页键 | 数据摘要 | 主模板内容哈希 | 依赖链签名 | 配置签名
+     * Host 与引擎组件缓存一致：HTTP_HOST 字符串，未设置时为 cli。
      * （serialize 数组后取 md5，消除字段拼接分隔符歧义）
      */
     private function poolKey($template, $pageKey, $dataHash, $mainMd5)
@@ -214,6 +216,7 @@ class ZpteHtmlCacheDecorator
         $tplFile = $this->tplDir . '/' . $template;
         return 'zpte_html_' . md5(serialize(array(
             'tplDir' => $this->tplDir,
+            'host' => isset($_SERVER['HTTP_HOST']) ? (string)$_SERVER['HTTP_HOST'] : 'cli',
             'template' => $template,
             'pageKey' => (string)$pageKey,
             'data' => (string)$dataHash,

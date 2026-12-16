@@ -5,7 +5,8 @@
  * 覆盖：池未命中渲染回填 / 池命中绕过引擎 / 模板 mtime 失效 / 同 mtime 内容哈希
  * 失效 / 跨用户数据隔离 / 对象·Closure·资源禁用缓存 / 依赖链签名失效 / 引擎配置
  * 签名分键（同池转义隔离 + 全局切换失效 + 编译配置维度）/ default_escape 透传 /
- * invalidate 空数据键删除·非空变体保留 / 页键变体 / TTL / defer·ESI 不固化
+ * invalidate 空数据键删除·非空变体保留 / 页键变体 / TTL / defer·ESI 不固化 /
+ * 同池同模板同数据的 Host 隔离与回访命中
  */
 require __DIR__ . '/../vendor/autoload.php';
 
@@ -232,6 +233,38 @@ $before = count($pool->store);
 $hEsi = $decorator->render('esi.htm', array());
 t(strpos($hEsi, 'esi:include') !== false, 'ESI include 输出正常');
 t(count($pool->store) === $before, '含 ESI 签名 include 的 HTML 不写池（不固化）');
+
+/* 15. Host 隔离：同池、同模板、同数据按 A → B → A 访问，不得跨站点命中 */
+file_put_contents($viewDir . '/host.htm', '{$_SERVER["HTTP_HOST"]}');
+$poolHost = new ArrayCache();
+$decHost = new Zpte\Psr16\ZpteHtmlCacheDecorator($poolHost, $viewDir, $cacheDir, array('default_escape' => 'html'));
+$hadHttpHost = array_key_exists('HTTP_HOST', $_SERVER);
+$originalHttpHost = $hadHttpHost ? $_SERVER['HTTP_HOST'] : null;
+try {
+    $_SERVER['HTTP_HOST'] = 'tenant-a.example';
+    $hostA1 = $decHost->render('host.htm', array('name' => 'shared'));
+    $_SERVER['HTTP_HOST'] = 'tenant-b.example';
+    $hostB = $decHost->render('host.htm', array('name' => 'shared'));
+    t(trim($hostA1) === 'tenant-a.example' && trim($hostB) === 'tenant-b.example',
+       '同池同模板同数据下不同 Host 各自输出（无跨站点串扰）');
+    t(count($poolHost->store) === 2 && $poolHost->writes === 2,
+       '不同 Host 在共享池中形成独立条目（2 条）');
+
+    $_SERVER['HTTP_HOST'] = 'tenant-a.example';
+    $hitsBeforeHostA2 = $poolHost->hits;
+    $writesBeforeHostA2 = $poolHost->writes;
+    $hostA2 = $decHost->render('host.htm', array('name' => 'shared'));
+    t($hostA2 === $hostA1 && trim($hostA2) === 'tenant-a.example',
+       '再次访问 Host A 返回自己的缓存内容而非 Host B');
+    t($poolHost->hits === $hitsBeforeHostA2 + 1 && $poolHost->writes === $writesBeforeHostA2,
+       '再次访问 Host A 命中自身条目（零新写入）');
+} finally {
+    if ($hadHttpHost) {
+        $_SERVER['HTTP_HOST'] = $originalHttpHost;
+    } else {
+        unset($_SERVER['HTTP_HOST']);
+    }
+}
 
 echo "\n通过: $pass / 失败: $fail\n";
 exit($fail === 0 ? 0 : 1);
