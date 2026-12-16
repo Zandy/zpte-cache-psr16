@@ -30,12 +30,13 @@ The cache key is a safe digest of:
 | Template | `tplDir` + template name | base identity |
 | Page key | `renderWithKey` argument (optional) | explicit grouping |
 | View data | digest of `$data` | cross-user isolation — different data never shares an entry |
+| Main template | `md5_file` content hash | any rewrite (incl. same-second / preserved `mtime`) invalidates |
 | Dependency chain | `Zpte::getTemplateDepsSignature()` (v1.22.0) | rewriting an `extends`/`embed`/`component` target invalidates |
-| Engine config | `Zpte::getCompileConfigSignature()` + decorator `engineConfig` | config changes (escape/sandbox/…) invalidate |
+| Engine config | `Zpte::getCompileConfigSignature()` + decorator `engineConfig` + effective default escape & validation | config changes (auto_escape / sandbox / escape / validation) invalidate |
 
-Pool entries also embed the template `filemtime` — rewriting the main template
-invalidates it (the decorator issues targeted `clearstatcache` internally, safe
-for long-running workers). Any of the above changing orphans the old entry, so
+The effective default escape is the decorator's explicit `default_escape` config if
+present, otherwise the currently-active global value (`setDefaultEscape()` /
+`tpl_default_escape`). Any of the above changing orphans the old entry, so
 explicit invalidation is normally unnecessary.
 
 ### Non-cacheable data & HTML
@@ -56,12 +57,14 @@ key-driven invalidation (rewrite the template/dependency/config) or a full pool
 
 ### Full-page vs component TTL boundary
 
-This decorator caches the **full-page** render result. Inner **component** caches
+This decorator caches the **full-page** render result under an optional `$ttl`
+passed to the pool's `set()`. Inner **component** caches
 (`<!--{component cache="60"}-->`) and fragment caches (`<!--{cache time="60"}-->`)
 run inside the engine and are bridged separately by `FragmentStorePsr16` (below).
-Their TTLs are independent of this decorator's TTL: a page-level hit returns the
-previously rendered HTML without re-executing inner components, so an inner TTL
-expiring does **not** re-render until the page-level entry is also invalidated.
+Their TTLs are independent of the page-level TTL: a page-level **hit** returns the
+previously rendered HTML without invoking the engine, so inner components do not
+run and their TTLs are irrelevant for that request; inner caches only re-evaluate
+on a page-level miss.
 
 ## Boundary statement (architectural facts)
 
@@ -87,8 +90,8 @@ PSR-16; the in-process memo is bypassed automatically in external-store mode (no
 
 ```bash
 composer install   # path repo points to the local engine repo
-php tests/DecoratorTest.php           # 26 cases (backfill / hit / mtime / data isolation / non-cacheable data / deps / config / defer-ESI / invalidate / page keys / TTL)
-php tests/FragmentStoreAdapterTest.php  # 11 cases (fragment + component cache read/write/expiry)
+php tests/DecoratorTest.php           # 39 cases (backfill / hit / mtime / same-mtime content hash / data isolation / non-cacheable data / deps / config / defer-ESI / invalidate / page keys / TTL)
+php tests/FragmentStoreAdapterTest.php  # 14 cases (fragment + component cache read/write/expiry)
 ```
 
 ---
@@ -125,12 +128,13 @@ $cached->invalidate('user.htm');                                        // 尽�
 | 模板 | `tplDir` + 模板名 | 基础身份 |
 | 页键 | `renderWithKey` 参数（可选） | 显式分组 |
 | 视图数据 | `$data` 摘要 | 跨用户隔离——不同数据永不共享条目 |
+| 主模板 | `md5_file` 内容哈希 | 任意改写（含同秒/保留 mtime）即失效 |
 | 依赖链 | `Zpte::getTemplateDepsSignature()`（v1.22.0） | 改写 extends/embed/component 目标即失效 |
-| 引擎配置 | `Zpte::getCompileConfigSignature()` + 装饰器 `engineConfig` | 配置变化（转义/沙箱等）即失效 |
+| 引擎配置 | `Zpte::getCompileConfigSignature()` + 装饰器 `engineConfig` + 有效默认转义与验证 | 配置变化（auto_escape/沙箱/转义/验证）即失效 |
 
-池条目还内嵌模板 `filemtime`——改写主模板即失效（装饰器内定向
-`clearstatcache`，长驻 worker 安全）。以上任一维度变化都会使旧条目孤儿化，
-正常失效无需显式调用。
+有效默认转义 = 装饰器显式 `default_escape` 配置优先，否则当前生效全局值
+（`setDefaultEscape()` / `tpl_default_escape`）。以上任一维度变化都会使旧条目
+孤儿化，正常失效无需显式调用。
 
 ### 不可缓存的数据与 HTML
 
@@ -148,11 +152,11 @@ PSR-16 无键扫描/标签 API。`invalidate($template)` 只能删除「空数�
 
 ### 外层整页缓存与内层组件 TTL 边界
 
-本装饰器缓存的是**整页**渲染结果。内层**组件**缓存
+本装饰器以可选 `$ttl` 缓存**整页**渲染结果（传给池的 `set()`）。内层**组件**缓存
 （`<!--{component cache="60"}-->`）与片段缓存（`<!--{cache time="60"}-->`）
-在引擎内部运行，由 `FragmentStorePsr16`（见下）单独桥接。二者 TTL 与本装饰器
-TTL 相互独立：整页命中直接返回先前渲染的 HTML，不再执行内层组件，故内层 TTL
-到期也不会重渲染，直到整页条目同样失效（或清池）。
+在引擎内部运行，由 `FragmentStorePsr16`（见下）单独桥接。二者 TTL 与整页 TTL
+相互独立：整页**命中**直接返回先前渲染的 HTML、不调用引擎，故内层组件不执行、
+其 TTL 对本次请求无关；内层缓存仅在整页未命中时重新求值。
 
 ## 边界声明（架构事实）
 
@@ -178,6 +182,6 @@ Zpte::setFragmentCacheStore($frag->hooks());
 
 ```bash
 composer install   # path repo 指向本地引擎仓
-php tests/DecoratorTest.php           # 26 例（回填/命中/mtime/数据隔离/不可缓存数据/依赖/配置/defer-ESI/invalidate/页键/TTL）
-php tests/FragmentStoreAdapterTest.php  # 11 例（片段 + 组件缓存读写/过期）
+php tests/DecoratorTest.php           # 39 例（回填/命中/mtime/同 mtime 内容哈希/数据隔离/不可缓存数据/依赖/配置/defer-ESI/invalidate/页键/TTL）
+php tests/FragmentStoreAdapterTest.php  # 14 例（片段 + 组件缓存读写/过期）
 ```

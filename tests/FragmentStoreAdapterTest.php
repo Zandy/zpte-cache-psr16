@@ -17,8 +17,9 @@ use Psr\SimpleCache\CacheInterface;
 class ArrayCache implements CacheInterface
 {
     public $store = array();
+    public $writes = 0;
     public function get(string $key, mixed $default = null): mixed { return array_key_exists($key, $this->store) ? $this->store[$key] : $default; }
-    public function set(string $key, mixed $value, \DateInterval|int|null $ttl = null): bool { $this->store[$key] = $value; return true; }
+    public function set(string $key, mixed $value, \DateInterval|int|null $ttl = null): bool { $this->store[$key] = $value; $this->writes++; return true; }
     public function delete(string $key): bool { unset($this->store[$key]); return true; }
     public function clear(): bool { $this->store = array(); return true; }
     public function getMultiple(iterable $keys, mixed $default = null): iterable { $o = array(); foreach ($keys as $k) { $o[$k] = $this->get($k, $default); } return $o; }
@@ -98,6 +99,7 @@ $c1 = ob_get_clean();
 t(strpos($c1, '<b>X</b>') !== false, '组件首渲染输出正确');
 $fragKeys = array_values(array_filter(array_keys($poolC->store), function ($k) { return strpos($k, 'zpte_frag_') === 0; }));
 t(count($fragKeys) === 1, '组件缓存写入池（1 条 zpte_frag_ 条目）');
+t($poolC->writes === 1, '组件首渲染写池 1 次');
 $entry = unserialize($poolC->store[$fragKeys[0]]);
 t(is_array($entry) && isset($entry['content']) && strpos($entry['content'], '<b>X</b>') !== false, '组件池条目含 content');
 
@@ -105,6 +107,7 @@ ob_start();
 eval($codeC);
 $c2 = ob_get_clean();
 t($c1 === $c2, '组件二次渲染命中池输出一致');
+t($poolC->writes === 1, '组件命中零写入（写计数不变）');
 $snapC = serialize($poolC->store);
 ob_start();
 eval($codeC);
@@ -121,6 +124,7 @@ ob_start();
 eval($codeC);
 $c4 = ob_get_clean();
 t(strpos($c4, '<b>X</b>') !== false, '组件过期后重渲染输出正确');
+t($poolC->writes === 2, '组件过期确实重渲染（写计数 +1）');
 $d4 = unserialize(reset($poolC->store));
 t(is_array($d4) && isset($d4['expire']) && (int)$d4['expire'] > time(), '组件过期后条目重写（expire 回到未来）');
 

@@ -1,11 +1,11 @@
 <?php
 
 /**
- * PSR-16 装饰器测试：ArrayCache 测试替身（实现 CacheInterface）
- * 覆盖：池未命中渲染回填 / 池命中绕过引擎（渲染计数验证）/ 模板 mtime
- * 失效 / default_escape 配置透传 / 跨用户数据隔离 / 对象·Closure·资源禁用
- * 缓存 / 依赖链签名失效 / 引擎配置签名分键 / defer·ESI 不固化 / invalidate
- * / 页键变体 / TTL 形态
+ * PSR-16 装饰器测试：ArrayCache 测试替身（实现 CacheInterface，含命中/写入计数）
+ * 覆盖：池未命中渲染回填 / 池命中绕过引擎 / 模板 mtime 失效 / 同 mtime 内容哈希
+ * 失效 / 跨用户数据隔离 / 对象·Closure·资源禁用缓存 / 依赖链签名失效 / 引擎配置
+ * 签名分键（同池转义隔离 + 全局切换失效 + 编译配置维度）/ default_escape 透传 /
+ * invalidate 空数据键删除·非空变体保留 / 页键变体 / TTL / defer·ESI 不固化
  */
 require __DIR__ . '/../vendor/autoload.php';
 
@@ -16,8 +16,9 @@ class ArrayCache implements CacheInterface
     public $store = array();
     public $hits = 0;
     public $misses = 0;
+    public $writes = 0;
     public function get(string $key, mixed $default = null): mixed { if (array_key_exists($key, $this->store)) { $this->hits++; return $this->store[$key]; } $this->misses++; return $default; }
-    public function set(string $key, mixed $value, \DateInterval|int|null $ttl = null): bool { $this->store[$key] = $value; return true; }
+    public function set(string $key, mixed $value, \DateInterval|int|null $ttl = null): bool { $this->store[$key] = $value; $this->writes++; return true; }
     public function delete(string $key): bool { unset($this->store[$key]); return true; }
     public function clear(): bool { $this->store = array(); return true; }
     public function getMultiple(iterable $keys, mixed $default = null): iterable { $o = array(); foreach ($keys as $k) { $o[$k] = $this->get($k, $default); } return $o; }
@@ -34,6 +35,11 @@ function t($cond, $msg)
     echo ($cond ? '✓ ' : '✗ FAIL: ') . $msg . "\n";
     $cond ? $pass++ : $fail++;
 }
+function resetEscape()
+{
+    Zpte::setDefaultEscape('');
+    Zpte::clearSiteConfValue('tpl_default_escape');
+}
 
 $root = sys_get_temp_dir() . '/zte_p16_' . uniqid() . '/';
 $viewDir = $root . 'tpl';
@@ -48,17 +54,17 @@ $decorator = new Zpte\Psr16\ZpteHtmlCacheDecorator($pool, $viewDir, $cacheDir, a
 /* 1. 首次渲染：池 miss → 引擎 → 回填 */
 $html1 = $decorator->render('user.htm', array('name' => 'Tom'));
 t(strpos($html1, 'Tom') !== false, '首次渲染正确');
-t($pool->misses === 1 && count($pool->store) === 1, '池 miss 后回填 1 条');
+t($pool->misses === 1 && $pool->writes === 1 && count($pool->store) === 1, '池 miss 后回填 1 条');
 
-/* 2. 二次渲染：池 hit 绕过引擎（同数据命中） */
+/* 2. 二次渲染：池 hit 绕过引擎（同数据命中，零写入） */
 $html2 = $decorator->render('user.htm', array('name' => 'Tom'));
 t($html1 === $html2, '二次渲染结果一致');
-t($pool->hits >= 1, '池命中发生');
+t($pool->hits === 1 && $pool->writes === 1, '池命中发生且零新写入');
 
 /* 3. 模板 mtime 失效 */
 file_put_contents($viewDir . '/user.htm', '<p>你好 {$name}</p><!--V2-->');
 clearstatcache();
-touch($viewDir . '/user.htm', time() - 100); // mtime 秒精度：显式旧时间戳保证与池内条目可区分
+touch($viewDir . '/user.htm', time() - 100);
 $html3 = $decorator->render('user.htm', array('name' => 'Tom'));
 t(strpos($html3, 'V2') !== false, '模板改写后失效重渲染（新内容可见——行为契约）');
 
@@ -97,26 +103,49 @@ clearstatcache();
 $hMain2 = $decorator->render('main.htm', array());
 t(strpos($hMain2, 'V22') !== false, '依赖改写后失效重渲染（依赖链签名入键）');
 
-/* 7. 引擎配置签名分键：不同 default_escape 配置不共享缓存 */
-$poolA = new ArrayCache();
-$decA = new Zpte\Psr16\ZpteHtmlCacheDecorator($poolA, $viewDir, $cacheDir, array('default_escape' => 'html'));
-$poolB = new ArrayCache();
-$decB = new Zpte\Psr16\ZpteHtmlCacheDecorator($poolB, $viewDir, $cacheDir, array());
-$decA->render('user.htm', array('name' => 'X'));
-$decB->render('user.htm', array('name' => 'X'));
-$keysA = array_keys($poolA->store);
-$keysB = array_keys($poolB->store);
-t(isset($keysA[0], $keysB[0]) && $keysA[0] !== $keysB[0], '不同引擎配置分键缓存（配置签名入键）');
+/* 7. 引擎配置签名分键（同池）：不同转义配置隔离 + 全局切换失效 */
+file_put_contents($viewDir . '/esc.htm', '<p>{$name}</p>');
+$poolCfg = new ArrayCache();
+$decEsc = new Zpte\Psr16\ZpteHtmlCacheDecorator($poolCfg, $viewDir, $cacheDir, array('default_escape' => 'html'));
+$decNoEsc = new Zpte\Psr16\ZpteHtmlCacheDecorator($poolCfg, $viewDir, $cacheDir, array());
+
+$hEsc = $decEsc->render('esc.htm', array('name' => '<b>X</b>'));
+t(strpos($hEsc, '&lt;b&gt;') !== false, '显式 default_escape=html 输出转义');
+
+resetEscape();
+$hRaw = $decNoEsc->render('esc.htm', array('name' => '<b>X</b>'));
+t(strpos($hRaw, '<b>X</b>') !== false, '无配置装饰器全局空转义下输出原始 HTML');
+t(count($poolCfg->store) === 2, '同池内不同转义配置分键（2 条，互不串扰）');
+
+Zpte::setDefaultEscape('html');
+$writesCfg = $poolCfg->writes;
+$hRaw2 = $decNoEsc->render('esc.htm', array('name' => '<b>X</b>'));
+t(strpos($hRaw2, '&lt;b&gt;') !== false, '全局切 html 后无配置装饰器失效重渲染（转义）');
+t($poolCfg->writes === $writesCfg + 1, '全局切换触发新键写入（失效）');
+
+resetEscape();
+$hRaw3 = $decNoEsc->render('esc.htm', array('name' => '<b>X</b>'));
+t(strpos($hRaw3, '<b>X</b>') !== false, '全局切回空后再次失效重渲染（未转义）');
 
 /* 8. 默认转义透传（renderWithKey） */
 $html4 = $decorator->renderWithKey('user.htm', array('name' => '<b>X</b>'), 'escape-check');
 t(strpos($html4, '&lt;b&gt;') !== false, 'default_escape 配置透传（转义形态）');
 
-/* 9. invalidate 后重渲染回填 */
-$decorator->invalidate('user.htm');
-t(true, 'invalidate 调用安全（PSR-16 无键扫描，仅删空数据单键）');
-$html5 = $decorator->render('user.htm', array('name' => 'Y'));
-t(strpos($html5, 'Y') !== false, 'invalidate 后重渲染正常');
+/* 9. invalidate 语义：仅删空数据键，非空数据变体保留 */
+file_put_contents($viewDir . '/inv.htm', '<p>静态</p>');
+$poolInv = new ArrayCache();
+$decInv = new Zpte\Psr16\ZpteHtmlCacheDecorator($poolInv, $viewDir, $cacheDir, array());
+$decInv->render('inv.htm', array());
+$decInv->render('inv.htm', array());
+t($poolInv->hits === 1, 'invalidate 前空数据二次渲染命中');
+$decInv->render('inv.htm', array('name' => 'Z'));
+t(count($poolInv->store) === 2, '池内 2 条（空数据 + 非空数据变体）');
+
+$decInv->invalidate('inv.htm');
+t(count($poolInv->store) === 1, 'invalidate 删除 1 条（空数据键）');
+$hitsBefore = $poolInv->hits;
+$hInv2 = $decInv->render('inv.htm', array('name' => 'Z'));
+t(strpos($hInv2, '静态') !== false && $poolInv->hits === $hitsBefore + 1, 'invalidate 后非空数据变体仍命中（保留）');
 
 /* 10. 页键变体：同模板不同页键独立缓存 */
 $hUser1 = $decorator->renderWithKey('user.htm', array('name' => '甲'), 'user:1');
@@ -127,8 +156,41 @@ t(strpos($hUser1, '甲') !== false && strpos($hUser2, '乙') !== false, '页键�
 $d2 = new Zpte\Psr16\ZpteHtmlCacheDecorator($pool, $viewDir, $cacheDir, array(), 60);
 t($d2->render('user.htm', array('name' => 'T')) !== '', 'TTL 形态调用安全');
 
-/* 12. defer/ESI 不固化：含未闭合 defer 占位或 ESI 签名 include 的 HTML 不写池
- * （标记与引擎 zpte_defer_cache_guard_check 同契约——请求级签名/占位无法形成请求无关缓存） */
+/* 12. 同秒/保留 mtime 改写：主模板内容哈希入键，即使 mtime 不变也失效 */
+file_put_contents($viewDir . '/same.htm', '<p>v1 {$name}</p>');
+$hS1 = $decorator->render('same.htm', array('name' => 'T'));
+t(strpos($hS1, 'v1') !== false, '同 mtime 改写前首次渲染');
+$mtimeSame = filemtime($viewDir . '/same.htm');
+file_put_contents($viewDir . '/same.htm', '<p>v2 {$name}</p>');
+touch($viewDir . '/same.htm', $mtimeSame); // 恢复原 mtime（同秒改写）
+clearstatcache();
+$hS2 = $decorator->render('same.htm', array('name' => 'T'));
+t(strpos($hS2, 'v2') !== false, '同 mtime 改写仍失效重渲染（内容哈希入键）');
+
+/* 13. 编译配置维度入键：setSiteConfValue 改 auto_escape/tpl_sandbox → 键变化重渲染 */
+file_put_contents($viewDir . '/conf.htm', '<p>{$name}</p>');
+$poolConf = new ArrayCache();
+$decConf = new Zpte\Psr16\ZpteHtmlCacheDecorator($poolConf, $viewDir, $cacheDir, array());
+resetEscape();
+Zpte::setSiteConfValue('auto_escape', false);
+$hConf1 = $decConf->render('conf.htm', array('name' => '<b>X</b>'));
+t(strpos($hConf1, '<b>X</b>') !== false, 'auto_escape 关：原始输出');
+$writesBefore = $poolConf->writes;
+Zpte::setSiteConfValue('auto_escape', true);
+$hConf2 = $decConf->render('conf.htm', array('name' => '<b>X</b>'));
+t(strpos($hConf2, '<b>X</b>') === false, 'auto_escape 开：转义输出（配置签名失效）');
+t($poolConf->writes === $writesBefore + 1, 'auto_escape 切换触发重渲染（新键写入）');
+
+$writesBefore2 = $poolConf->writes;
+Zpte::setSiteConfValue('tpl_sandbox', true);
+$decConf->render('conf.htm', array('name' => 'X'));
+t($poolConf->writes === $writesBefore2 + 1, 'tpl_sandbox 切换触发重渲染（新键写入）');
+Zpte::setSiteConfValue('auto_escape', false);
+Zpte::setSiteConfValue('tpl_sandbox', false);
+
+/* 14. defer/ESI 不固化：含未闭合 defer 占位或 ESI 签名 include 的 HTML 不写池
+ * （字面契约测试：用与引擎 zpte_defer_cache_guard_check 同形态的字面标记验证
+ * 装饰器 isCacheableHtml 的检测逻辑，非真实流式 defer 管线——后者由引擎测试覆盖） */
 file_put_contents($viewDir . '/defer_c.htm', 'A<!--zpte-defer:d1-->B');
 $before = count($pool->store);
 $hDeferC = $decorator->render('defer_c.htm', array());
