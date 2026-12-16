@@ -266,5 +266,12 @@ try {
     }
 }
 
+/* 16. composer.json 引擎约束：依赖链与编译配置签名 API 自 1.22.0 起提供，禁止降级回退 */
+$composerJson = json_decode(file_get_contents(dirname(__DIR__) . '/composer.json'), true);
+$engineReq = isset($composerJson['require']['zandy/php-template-engine'])
+    ? $composerJson['require']['zandy/php-template-engine'] : '';
+t(strpos($engineReq, '^1.22.0') !== false,
+   'composer.json 引擎约束收紧至 ^1.22.0（实际: ' . $engineReq . '）');
+
 echo "\n通过: $pass / 失败: $fail\n";
 exit($fail === 0 ? 0 : 1);
