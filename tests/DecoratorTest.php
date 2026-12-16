@@ -103,29 +103,34 @@ clearstatcache();
 $hMain2 = $decorator->render('main.htm', array());
 t(strpos($hMain2, 'V22') !== false, '依赖改写后失效重渲染（依赖链签名入键）');
 
-/* 7. 引擎配置签名分键（同池）：不同转义配置隔离 + 全局切换失效 */
+/* 7. 引擎配置签名分键（同池）：显式配置临时应用 + finally 恢复，不污染宿主全局状态 */
 file_put_contents($viewDir . '/esc.htm', '<p>{$name}</p>');
 $poolCfg = new ArrayCache();
 $decEsc = new Zpte\Psr16\ZpteHtmlCacheDecorator($poolCfg, $viewDir, $cacheDir, array('default_escape' => 'html'));
 $decNoEsc = new Zpte\Psr16\ZpteHtmlCacheDecorator($poolCfg, $viewDir, $cacheDir, array());
 
+// ② 显式 html 装饰器 A：输出转义，结束后全局状态恢复（不污染）
 $hEsc = $decEsc->render('esc.htm', array('name' => '<b>X</b>'));
 t(strpos($hEsc, '&lt;b&gt;') !== false, '显式 default_escape=html 输出转义');
+t(Zpte::getDefaultEscape() === '' && Zpte::siteConfValue('tpl_default_escape', null) === null,
+   '显式配置渲染结束后全局转义状态已恢复（不污染）');
 
-resetEscape();
+// 无配置装饰器 B：继承宿主当前（空）状态 → 未转义，且与 A 缓存隔离
 $hRaw = $decNoEsc->render('esc.htm', array('name' => '<b>X</b>'));
-t(strpos($hRaw, '<b>X</b>') !== false, '无配置装饰器全局空转义下输出原始 HTML');
+t(strpos($hRaw, '<b>X</b>') !== false, '显式 html 装饰器后无配置装饰器输出未转义（不受污染）');
 t(count($poolCfg->store) === 2, '同池内不同转义配置分键（2 条，互不串扰）');
 
-Zpte::setDefaultEscape('html');
-$writesCfg = $poolCfg->writes;
-$hRaw2 = $decNoEsc->render('esc.htm', array('name' => '<b>X</b>'));
-t(strpos($hRaw2, '&lt;b&gt;') !== false, '全局切 html 后无配置装饰器失效重渲染（转义）');
-t($poolCfg->writes === $writesCfg + 1, '全局切换触发新键写入（失效）');
+// ① 宿主 siteConf tpl_default_escape=html 预热 → 改回 '' → 失效且未转义，siteConf 不被恢复
+Zpte::setSiteConfValue('tpl_default_escape', 'html');
+$hTde1 = $decNoEsc->render('esc.htm', array('name' => '<b>X</b>'));
+t(strpos($hTde1, '&lt;b&gt;') !== false, '宿主 tpl_default_escape=html 下无配置装饰器转义输出');
 
-resetEscape();
-$hRaw3 = $decNoEsc->render('esc.htm', array('name' => '<b>X</b>'));
-t(strpos($hRaw3, '<b>X</b>') !== false, '全局切回空后再次失效重渲染（未转义）');
+Zpte::setSiteConfValue('tpl_default_escape', '');
+$hTde2 = $decNoEsc->render('esc.htm', array('name' => '<b>X</b>'));
+t(strpos($hTde2, '<b>X</b>') !== false, '宿主改回空后失效重渲染（未转义）');
+t(Zpte::siteConfValue('tpl_default_escape', null) === '', 'siteConf 未被装饰器恢复为 html（仍为空）');
+
+Zpte::clearSiteConfValue('tpl_default_escape');
 
 /* 8. 默认转义透传（renderWithKey） */
 $html4 = $decorator->renderWithKey('user.htm', array('name' => '<b>X</b>'), 'escape-check');

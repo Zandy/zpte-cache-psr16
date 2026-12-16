@@ -16,12 +16,17 @@ use Psr\SimpleCache\CacheInterface;
  *   保证主文件任意改写（含同秒/保留 mtime）即失效；依赖链签名保证改写静态
  *   依赖（extends/embed/component）即失效；配置签名含「装饰器显式配置优先、
  *   否则当前生效全局值」的有效默认转义与验证开关，保证配置切换即失效。
+ *   键计算只读宿主全局状态（命中/invalidate 零全局副作用）。
  *
  * 缓存禁用条件（不写池，直接渲染回退，仍返回正确 HTML）：
  *   - 视图数据含对象/Closure/资源（无法安全哈希，禁用缓存）
  *   - 渲染结果含未闭合 defer 占位或 ESI 签名 include（无法形成请求无关
  *     缓存——签名会过期，与引擎组件缓存的 zpte_defer_cache_guard_check
  *     同契约）
+ *
+ * 配置应用语义（仅未命中渲染时）：显式 engineConfig['default_escape'] /
+ *   validation 临时应用并在 finally 恢复进入前的静态值与 siteConf 值——不把
+ *   继承的全局转义值提升为静态/siteConf 配置，跨装饰器互不污染。
  *
  * 边界声明（架构事实，勿误用）：
  *   - 编译产物缓存（outCache）不可外置：产物是 PHP 文件，include() 与
@@ -88,9 +93,7 @@ class ZpteHtmlCacheDecorator
             return $this->renderViaEngine($template, $data);
         }
 
-        // 先应用引擎配置（幂等），使配置签名在应用前后一致——否则
-        // 首次渲染前/后 tpl_default_escape 等状态差异会使键漂移、命中失效
-        $this->applyEngineConfig();
+        // 键计算只读宿主状态（不修改任何全局值）——命中路径零全局副作用
         $key = $this->poolKey($template, '', $dataHash, $mainMd5);
 
         $item = $this->pool->get($key, null);
@@ -123,7 +126,6 @@ class ZpteHtmlCacheDecorator
             return $this->renderViaEngine($template, $data);
         }
 
-        $this->applyEngineConfig();
         $key = $this->poolKey($template, (string)$pageKey, $dataHash, $mainMd5);
 
         $item = $this->pool->get($key, null);
@@ -150,37 +152,62 @@ class ZpteHtmlCacheDecorator
     {
         $tplFile = $this->tplDir . '/' . $template;
         $mainMd5 = @md5_file($tplFile);
-        $this->applyEngineConfig();
+        // 键计算只读宿主状态（invalidate 不修改任何全局值）
         $this->pool->delete($this->poolKey($template, '', $this->dataDigest(array()), $mainMd5));
     }
 
-    /** 应用引擎配置（幂等）：同步有效默认转义 + 验证开关 + 路径边界三键 */
-    private function applyEngineConfig()
+    private function renderViaEngine($template, array $data)
     {
-        // 有效默认转义同步到双通道：
-        //   setDefaultEscape → 运行时权威值（resolveDefaultEscapeCtx 优先读它）
-        //   setSiteConfValue(tpl_default_escape) → 纳入引擎编译配置签名，
-        //   使编译产物按转义配置隔离失效（setDefaultEscape 静态值本身不在签名内，
-        //   否则共享进程内切换全局转义会命中陈旧编译产物）
-        $effEscape = $this->effectiveDefaultEscape();
-        \Zpte::setDefaultEscape($effEscape);
-        \Zpte::setSiteConfValue('tpl_default_escape', $effEscape);
-        if (array_key_exists('validation', $this->engineConfig)) {
-            \Zpte::setValidationEnabled((bool)$this->engineConfig['validation']);
-        }
-        // 引擎路径边界三键（每次渲染前确保——幂等；与框架桥同语义：
-        // tplBaseDir = 模板根的父目录，tplDir 必须位于边界内）
+        // 路径边界三键（渲染前确保；持久，供引擎定位模板/缓存，与原行为一致）
         \Zpte::setSiteConf(array(
             'tplDir' => $this->tplDir . '/',
             'tplBaseDir' => dirname($this->tplDir) . '/',
             'tplCacheBaseDir' => $this->cacheDir,
         ));
-    }
 
-    private function renderViaEngine($template, array $data)
-    {
-        $this->applyEngineConfig();
-        return \Zpte::outString($template, $this->tplDir . '/', $this->cacheDir, false, $data);
+        $hasEscape = array_key_exists('default_escape', $this->engineConfig);
+        $hasValidation = array_key_exists('validation', $this->engineConfig);
+
+        // 无显式配置：不触碰转义/验证全局值，直接用宿主当前状态渲染
+        // （不把继承的全局值提升为静态/ siteConf 配置）
+        if (!$hasEscape && !$hasValidation) {
+            return \Zpte::outString($template, $this->tplDir . '/', $this->cacheDir, false, $data);
+        }
+
+        // 有显式配置：临时应用，finally 恢复进入前的静态值与 siteConf 值
+        $prevEscape = method_exists('Zpte', 'getDefaultEscape') ? (string)\Zpte::getDefaultEscape() : '';
+        $prevTplEscape = method_exists('Zpte', 'siteConfValue') ? \Zpte::siteConfValue('tpl_default_escape', null) : null;
+        $prevValidation = method_exists('Zpte', 'isValidationEnabled') ? (bool)\Zpte::isValidationEnabled() : false;
+
+        try {
+            if ($hasEscape) {
+                $esc = strtolower(trim((string)$this->engineConfig['default_escape']));
+                // 双通道：setDefaultEscape（运行时权威值）+ tpl_default_escape
+                // （纳入编译配置签名，触发编译产物按转义隔离失效）
+                \Zpte::setDefaultEscape($esc);
+                \Zpte::setSiteConfValue('tpl_default_escape', $esc);
+            }
+            if ($hasValidation) {
+                \Zpte::setValidationEnabled((bool)$this->engineConfig['validation']);
+            }
+            return \Zpte::outString($template, $this->tplDir . '/', $this->cacheDir, false, $data);
+        } finally {
+            if ($hasEscape) {
+                \Zpte::setDefaultEscape($prevEscape);
+                if ($prevTplEscape === null) {
+                    if (method_exists('Zpte', 'clearSiteConfValue')) {
+                        \Zpte::clearSiteConfValue('tpl_default_escape');
+                    } else {
+                        \Zpte::setSiteConfValue('tpl_default_escape', '');
+                    }
+                } else {
+                    \Zpte::setSiteConfValue('tpl_default_escape', $prevTplEscape);
+                }
+            }
+            if ($hasValidation) {
+                \Zpte::setValidationEnabled($prevValidation);
+            }
+        }
     }
 
     /**
